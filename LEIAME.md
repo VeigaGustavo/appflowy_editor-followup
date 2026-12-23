@@ -27,6 +27,7 @@ Toda mudança nesta cópia precisa ser registrada aqui.
 | `lib/src/editor/block_component/image_block_component/image_upload_widget.dart` | No navegador, os bytes da imagem vêm de `readAsBytes()`. | O `file_picker` 13 removeu `withData` e `PlatformFile.bytes`. |
 | `example/` | Pasta removida. | Dependia do `file_picker` antigo, fazia o `flutter pub get` da cópia falhar e não é usada pelo app. |
 | `documentation/` | Pasta removida (cerca de 12 MB de imagens e textos). Os links e imagens relativos do `README.md` que apontam para ela deixam de funcionar. | O app não usa nada da pasta, e a MPL-2.0 exige manter a licença e os avisos, não a documentação. |
+| `README.md` | Substituído por um resumo desta cópia (só no repositório público). | O README original apontava para imagens e páginas de `documentation/`, removida, e aparecia quebrado. |
 | `test/plugins/markdown/document_markdown_test.dart` | Saída esperada com as linhas em branco. | Acompanha a correção do encoder. |
 | `test/plugins/markdown/encoder/document_markdown_encoder_test.dart` | Saída esperada com as linhas em branco. | Acompanha a correção do encoder. |
 | `test/ida_volta_markdown_test.dart` | Arquivo novo. | Testa a ida e volta do Markdown. |
