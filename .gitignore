@@ -1,0 +1,4 @@
+# Gerados pelo `flutter test` dentro desta pasta.
+build/
+.dart_tool/
+pubspec.lock
