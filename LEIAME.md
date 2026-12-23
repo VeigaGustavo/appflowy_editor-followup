@@ -8,8 +8,10 @@
 ## Licença
 
 O pacote original tem licença dupla (AGPL-3.0 ou MPL-2.0). Esta cópia é usada e
-distribuída sob a **MPL-2.0**. O arquivo `LICENSE` original é mantido sem
-alterações.
+distribuída sob a **MPL-2.0**. O texto das licenças no `LICENSE` não muda; no
+topo dele há duas linhas que apontam para o código-fonte desta cópia (ver
+"Repositório público"). O Flutter junta o `LICENSE` de cada pacote no
+`assets/NOTICES` do build, e é assim que o aviso chega a quem recebe o app.
 
 ## Alterações em relação ao original
 
@@ -33,6 +35,10 @@ Toda mudança nesta cópia precisa ser registrada aqui.
 | `lib/src/plugins/markdown/decoder/document_markdown_decoder.dart` e `document_markdown.dart` | Opção `literal` (usada por `literalMarkdownToDocument`, em `literal_markdown.dart`): GFM sem o link automático, sem `[x](y)`, imagem ou `<endereço>`, e sem o ajuste de imagens do texto. O padrão não muda. | Comentário não tem link nem imagem: o link automático alterava endereços digitados (`__health__` virava `health`). |
 | `lib/src/plugins/markdown/encoder/delta_markdown_encoder.dart` | Itálico encostado numa letra ou número de texto sem marcação sai com `*`; nos demais casos continua `_`. | `_` não vale no meio de uma palavra no CommonMark: `ab_cd_ef` aparecia com os sublinhados. |
 | `test/markdown_literal_test.dart` | Arquivo novo. | Testa a ida e volta do texto literal. |
+| `LICENSE` | Duas linhas no topo: cópia modificada sob a MPL-2.0 e o endereço do código-fonte dela. O texto das licenças não muda. | MPL-2.0 §3.2: quem recebe o app precisa saber onde obter o código-fonte; o `LEIAME.md` não chega ao app. |
+| `lib/src/plugins/markdown/encoder/literal_markdown.dart` | A formatação em linha da gravação literal deixa de passar pelo `DeltaMarkdownEncoder`: negrito, itálico, tachado e código abrem e fecham só onde mudam (o estilo que continua no trecho seguinte fica aberto, o código fica sempre por dentro, o fechamento segue a ordem inversa da abertura). Sublinhado, link, fórmula e cor não são gravados nesse caminho. | Cada trecho abria e fechava a própria marcação: dois trechos colados que dividiam um estilo (`**aa****~~bb~~**`) relíam com os asteriscos à mostra. |
+| `lib/src/plugins/markdown/encoder/literal_markdown.dart` | Rede de segurança em `documentToLiteralMarkdown`: o Markdown é relido com `literalMarkdownToDocument` e o texto e o estilo de cada bloco são comparados com o original. Bloco que não volta igual é escrito de novo, testando outras ordens de abertura e as marcas `*` e `_` do itálico, e depois tirando o estilo da borda que falhou (até 8 vezes); se ainda assim o texto mudar, o bloco sai sem formatação em linha. Por último o documento inteiro é relido, e se o texto mudar ele sai sem formatação em linha. | O CommonMark não abre estilo em certas bordas (`ab**(cd)**ef`, ou negrito e tachado juntos no meio de uma palavra): perde-se o estilo, nunca o texto. |
+| `test/markdown_literal_test.dart` | Casos da revisão (estilos vizinhos, mesma formatação com cor diferente, `ab**(cd)**ef`) e fuzz de pares e trios de negrito, itálico, tachado e código, no meio da palavra e junto de pontuação. | O texto volta sempre igual e nenhum caractere ganha estilo. Nos 20.480 pares, os 7.097 em que o CommonMark com certeza consegue exprimir as bordas voltam com o mesmo estilo (conferido); dos outros 13.383, 6.164 perdem algum estilo: estilo entre letra e pontuação (`ab**(cd)**`), dois estilos abrindo ou fechando juntos no meio da palavra, e itálico encostado no negrito no meio da palavra (`*` gruda no `**` e `_` não vale ali). |
 
 ## Ajuste fora desta pasta
 

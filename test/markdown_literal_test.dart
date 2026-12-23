@@ -386,4 +386,287 @@ void main() {
 
     expect(markdown, '1. a\n2. b');
   });
+
+  test('estilosVizinhos_semEspaco_naoDeixamMarcaAMostra', () {
+    // Casos da revisão final: trechos colados que dividem um estilo.
+    final casos = <(Delta, String)>[
+      (
+        Delta()
+          ..insert('aa', attributes: {'bold': true})
+          ..insert('bb', attributes: {'bold': true, 'strikethrough': true}),
+        '**aa~~bb~~**',
+      ),
+      (
+        Delta()
+          ..insert('aa', attributes: {'italic': true, 'strikethrough': true})
+          ..insert('bb', attributes: {'italic': true}),
+        '_~~aa~~bb_',
+      ),
+      (
+        Delta()
+          ..insert('x', attributes: {'bold': true, 'code': true})
+          ..insert('y', attributes: {'bold': true}),
+        '**`x`y**',
+      ),
+      // Mesmo estilo, cor diferente: a cor não vai para o Markdown.
+      (
+        Delta()
+          ..insert('ab', attributes: {'bold': true, 'font_color': '0xffff0000'})
+          ..insert('cd',
+              attributes: {'bold': true, 'font_color': '0xff0000ff'}),
+        '**abcd**',
+      ),
+    ];
+    for (final (delta, esperado) in casos) {
+      final markdown = documentToLiteralMarkdown(
+        Document.blank()..insert([0], [paragraphNode(delta: delta)]),
+      );
+      final relido = relidos([paragraphNode(delta: delta)]).single;
+
+      expect(markdown, esperado);
+      expect(assinatura(relido.delta!), assinatura(delta), reason: esperado);
+    }
+  });
+
+  test('estiloQueOCommonMarkNaoAbre_saiENaoMudaOTexto', () {
+    // `ab**(cd)**ef`: o negrito não abre entre letra e pontuação. Sai o
+    // negrito, fica o texto.
+    final negrito = Delta()
+      ..insert('ab')
+      ..insert('(cd)', attributes: {'bold': true})
+      ..insert('ef');
+    expect(
+      documentToLiteralMarkdown(
+        Document.blank()..insert([0], [paragraphNode(delta: negrito)]),
+      ),
+      'ab(cd)ef',
+    );
+
+    // Negrito e tachado abrindo juntos no meio da palavra: o `**` encosta no
+    // `~~` e não abre. Sai um dos dois, e o outro volta.
+    final juntos = Delta()
+      ..insert('x')
+      ..insert('aa', attributes: {'bold': true, 'strikethrough': true})
+      ..insert('y');
+    final relido = relidos([paragraphNode(delta: juntos)]).single;
+    final estilos = estilosPorCaractere(relido.delta!);
+    expect(textoDe(relido), 'xaay');
+    expect(estilos[1], isNotEmpty);
+    expect(estilos[1], estilos[2]);
+    expect(estilos[1].length, 1);
+
+    // A formatação do resto do bloco não se perde com a borda impossível.
+    final resto = Delta()
+      ..insert('um ')
+      ..insert('forte', attributes: {'bold': true})
+      ..insert(' e ab')
+      ..insert('(cd)', attributes: {'italic': true})
+      ..insert(' fim');
+    final trechos =
+        relidos([paragraphNode(delta: resto)]).single.delta!.toList();
+    expect(trechos.map((t) => (t as TextInsert).text).join(),
+        'um forte e ab(cd) fim');
+    expect(
+      trechos
+          .whereType<TextInsert>()
+          .singleWhere((t) => t.text == 'forte')
+          .attributes?['bold'],
+      true,
+    );
+  });
+
+  group('fuzz de estilos vizinhos', () {
+    const negrito = 1, italico = 2, tachado = 4, codigo = 8;
+    Map<String, Object>? atributos(int bits) => bits == 0
+        ? null
+        : {
+            if (bits & negrito != 0) 'bold': true,
+            if (bits & italico != 0) 'italic': true,
+            if (bits & tachado != 0) 'strikethrough': true,
+            if (bits & codigo != 0) 'code': true,
+          };
+
+    // Os outros estilos tratam o código como pontuação, e ele não tem regra
+    // de borda. Itálico que muda junto do negrito numa borda sem espaço fica
+    // de fora: `*` gruda no `**` (`***` muda de sentido) e `_` não vale no
+    // meio da palavra.
+    bool exprimivel(String? esquerda, String? direita, int antes, int depois) {
+      final fecha = antes & ~depois, abre = depois & ~antes;
+      bool borda(String? c) => c == null || c.trim().isEmpty;
+      bool pontuacao(String? c) =>
+          c != null && RegExp(r'^[\p{P}\p{S}]$', unicode: true).hasMatch(c);
+      if ((fecha | abre) & italico != 0 &&
+          (antes | depois) & negrito != 0 &&
+          !borda(esquerda) &&
+          !borda(direita)) {
+        return false;
+      }
+      List<int> marcas(int bits) => [
+            if (bits & (negrito | italico) == negrito | italico)
+              negrito | italico
+            else ...[
+              if (bits & negrito != 0) negrito,
+              if (bits & italico != 0) italico,
+            ],
+            if (bits & tachado != 0) tachado,
+            if (bits & codigo != 0) codigo,
+          ];
+      final cadeia = [
+        for (final marca in marcas(fecha).reversed) (marca, false),
+        for (final marca in marcas(abre)) (marca, true),
+      ];
+      for (var i = 0; i < cadeia.length; i++) {
+        final (marca, abreMarca) = cadeia[i];
+        if (marca == codigo) continue;
+        final antesDela = i == 0 ? esquerda : '*';
+        final depoisDela = i == cadeia.length - 1 ? direita : '*';
+        if (abreMarca &&
+            (borda(depoisDela) ||
+                (pontuacao(depoisDela) &&
+                    !borda(antesDela) &&
+                    !pontuacao(antesDela)))) {
+          return false;
+        }
+        if (!abreMarca &&
+            (borda(antesDela) ||
+                (pontuacao(antesDela) &&
+                    !borda(depoisDela) &&
+                    !pontuacao(depoisDela)))) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    var total = 0, estiloPerdido = 0, exprimiveis = 0;
+    void conferir(List<(String, int)> trechos) {
+      final delta = Delta();
+      for (final (texto, bits) in trechos) {
+        delta.insert(texto, attributes: atributos(bits));
+      }
+      final markdown = documentToLiteralMarkdown(
+        Document.blank()..insert([0], [paragraphNode(delta: delta)]),
+      );
+      final nos = literalMarkdownToDocument(markdown).root.children.toList();
+      final caso = '${trechos.map((t) => '${t.$1}:${t.$2}').join(' ')} '
+          '→ $markdown';
+      total++;
+
+      // O texto volta sempre igual, e nenhum caractere ganha estilo.
+      expect(nos, hasLength(1), reason: caso);
+      expect(textoDe(nos.single), delta.toPlainText(), reason: caso);
+      final original = estilosPorCaractere(delta);
+      final lido = estilosPorCaractere(nos.single.delta!);
+      for (var i = 0; i < original.length; i++) {
+        for (final estilo in lido[i].split('')) {
+          expect(original[i], contains(estilo), reason: caso);
+        }
+      }
+
+      var ok = true;
+      for (var i = 0; i <= trechos.length; i++) {
+        final esquerda = i == 0 ? null : trechos[i - 1].$1;
+        final direita = i == trechos.length ? null : trechos[i].$1;
+        ok &= exprimivel(
+          esquerda?.substring(esquerda.length - 1),
+          direita?.substring(0, 1),
+          i == 0 ? 0 : trechos[i - 1].$2,
+          i == trechos.length ? 0 : trechos[i].$2,
+        );
+      }
+      if (ok) {
+        exprimiveis++;
+        // Onde o CommonMark consegue, o estilo também volta igual.
+        expect(assinatura(nos.single.delta!), assinatura(delta), reason: caso);
+      } else if (assinatura(nos.single.delta!) != assinatura(delta)) {
+        estiloPerdido++;
+      }
+    }
+
+    // Antes e depois: nada, espaço, letra (meio da palavra) e pontuação.
+    const contextos = [
+      ('', ''),
+      ('x ', ' y'),
+      ('x', 'y'),
+      ('(', ')'),
+      ('x.', '.y')
+    ];
+    List<(String, int)> comContexto(
+            (String, String) contexto, List<(String, int)> meio) =>
+        [
+          if (contexto.$1.isNotEmpty) (contexto.$1, 0),
+          ...meio,
+          if (contexto.$2.isNotEmpty) (contexto.$2, 0),
+        ];
+
+    test('pares', () {
+      const textos = ['aa', '(b)', 'c.', 'e f'];
+      for (final contexto in contextos) {
+        for (var a = 0; a < 16; a++) {
+          for (var b = 0; b < 16; b++) {
+            for (final ta in textos) {
+              for (final tb in textos) {
+                conferir(comContexto(contexto, [(ta, a), (tb, b)]));
+              }
+            }
+          }
+        }
+      }
+      expect(total, 20480);
+      // Registro (LEIAME): 7.097 pares exprimíveis voltam iguais; dos outros,
+      // 6.164 perdem algum estilo (nunca texto).
+      expect(exprimiveis, 7097);
+      expect(estiloPerdido, 6164);
+    });
+
+    test('trios', () {
+      total = 0;
+      estiloPerdido = 0;
+      exprimiveis = 0;
+      for (final contexto in [contextos[0], contextos[2]]) {
+        for (var a = 0; a < 16; a++) {
+          for (var b = 0; b < 16; b++) {
+            for (var c = 0; c < 16; c++) {
+              conferir(
+                  comContexto(contexto, [('aa', a), ('bb', b), ('cc', c)]));
+              conferir(comContexto(contexto, [('a(', a), ('b', b), ('.c', c)]));
+            }
+          }
+        }
+      }
+      expect(total, 16384);
+      expect(exprimiveis, greaterThan(0));
+    });
+  });
 }
+
+/// Cada caractere visível seguido das iniciais dos estilos ligados nele.
+String assinatura(Delta delta) {
+  final saida = StringBuffer();
+  final estilos = estilosPorCaractere(delta);
+  final visiveis = delta
+      .toPlainText()
+      .split('')
+      .where((caractere) => caractere.trim().isNotEmpty)
+      .toList();
+  for (var i = 0; i < visiveis.length; i++) {
+    saida.write('${visiveis[i]}${estilos[i]};');
+  }
+  return saida.toString();
+}
+
+/// As iniciais dos estilos de cada caractere visível de [delta].
+List<String> estilosPorCaractere(Delta delta) => [
+      for (final trecho in delta.whereType<TextInsert>())
+        for (final caractere in trecho.text.split(''))
+          if (caractere.trim().isNotEmpty)
+            [
+              for (final (chave, inicial) in [
+                ('bold', 'B'),
+                ('italic', 'I'),
+                ('strikethrough', 'S'),
+                ('code', 'C'),
+              ])
+                if (trecho.attributes?[chave] == true) inicial,
+            ].join(),
+    ];
